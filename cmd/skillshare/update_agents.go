@@ -10,6 +10,7 @@ import (
 
 	"skillshare/internal/check"
 	"skillshare/internal/config"
+	"skillshare/internal/git"
 	"skillshare/internal/install"
 	"skillshare/internal/oplog"
 	"skillshare/internal/resource"
@@ -207,6 +208,12 @@ func batchUpdateAgents(agentsDir string, agents []check.AgentCheckResult, opts *
 			}
 			continue
 		}
+		message := "tracked repo updated"
+		if !ok && opts.force && members[0].Status == "dirty" {
+			// Upstream did not move, but --force put its files back.
+			dirty, err := git.IsDirty(repoPath)
+			ok, message = err == nil && !dirty, "local changes discarded"
+		}
 		if !ok {
 			for _, m := range members {
 				items = append(items, agentUpdateItem{
@@ -223,7 +230,7 @@ func batchUpdateAgents(agentsDir string, agents []check.AgentCheckResult, opts *
 				Name:    m.Name,
 				Source:  m.Source,
 				Status:  "updated",
-				Message: "tracked repo updated",
+				Message: message,
 			})
 			if verbose {
 				ui.StepDone(m.Name, "updated")
@@ -803,7 +810,7 @@ func runAgentUpdates(scope agentUpdateScope, results []check.AgentCheckResult, o
 			return finish(items, err)
 		}
 		if len(edited) > 0 {
-			ui.Done(ui.MarkOK, "No updates; "+plural(len(edited), "agent")+" modified locally", time.Since(start))
+			ui.Done(ui.MarkOK, "No updates; "+editedAgentsText(edited), time.Since(start))
 			ui.Note("Discard the changes with --force")
 			return nil
 		}
@@ -814,7 +821,7 @@ func runAgentUpdates(scope agentUpdateScope, results []check.AgentCheckResult, o
 	updated, failed := 0, 0
 	if opts.dryRun {
 		if !opts.jsonOutput {
-			printAgentUpdatesAvailable(updatable)
+			printAgentUpdatesAvailable(updatable, opts.force)
 		}
 	} else {
 		var updatedItems []agentUpdateItem
@@ -880,8 +887,29 @@ func printModifiedAgents(modified []check.AgentCheckResult) {
 	ui.Note("Update with --merge to keep the changes and merge upstream changes into them")
 }
 
+// editedAgentsText counts what was edited locally. A tracked repo counts once:
+// its status does not tell which of its agents was edited.
+func editedAgentsText(edited []check.AgentCheckResult) string {
+	repos, agents := map[string]bool{}, 0
+	for _, r := range edited {
+		if r.RepoPath != "" {
+			repos[r.RepoPath] = true
+		} else {
+			agents++
+		}
+	}
+	var parts []string
+	if agents > 0 {
+		parts = append(parts, plural(agents, "agent")+" modified locally")
+	}
+	if len(repos) > 0 {
+		parts = append(parts, plural(len(repos), "tracked repo")+" with uncommitted changes")
+	}
+	return strings.Join(parts, ", ")
+}
+
 // printAgentUpdatesAvailable lists what a dry run would update.
-func printAgentUpdatesAvailable(updatable []check.AgentCheckResult) {
+func printAgentUpdatesAvailable(updatable []check.AgentCheckResult, force bool) {
 	names := make([]string, len(updatable))
 	for i, r := range updatable {
 		names[i] = r.Name
@@ -889,7 +917,9 @@ func printAgentUpdatesAvailable(updatable []check.AgentCheckResult) {
 	width := ui.RowWidth(names...)
 	for _, r := range updatable {
 		action := "update available from "
-		if r.UpstreamChanged {
+		if force && (r.Status == "drifted" || r.Status == "dirty") {
+			action = "would discard local changes for the version from "
+		} else if r.UpstreamChanged {
 			action = "would merge upstream changes from "
 		}
 		ui.Row(ui.MarkNone, r.Name, action+sourceLabel(r.Source), width)

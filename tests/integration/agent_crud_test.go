@@ -862,3 +862,31 @@ func TestUpdate_Agents_ForceDiscardsLocalEdits(t *testing.T) {
 		t.Errorf("--force with an upstream change gave %q", got)
 	}
 }
+
+// One edited file makes the whole tracked repo dirty, and with nothing new
+// upstream the update did not count what --force put back.
+func TestUpdate_Agents_ForceDiscardsEditsInATrackedRepo(t *testing.T) {
+	sb := testutil.NewSandbox(t)
+	defer sb.Cleanup()
+	sb.WriteConfig(`source: ` + sb.SourcePath + "\ntargets: {}\n")
+	repoDir := filepath.Join(sb.Home, "team")
+	sb.WriteFile(filepath.Join(repoDir, "agents", "one.md"), "# One\n")
+	sb.WriteFile(filepath.Join(repoDir, "agents", "two.md"), "# Two\n")
+	initGitRepo(t, repoDir)
+	sb.RunCLI("install", "file://"+repoDir, "--kind", "agent", "--track", "--skip-audit").AssertSuccess(t)
+	installed := filepath.Join(filepath.Dir(sb.SourcePath), "agents", "_team", "agents", "one.md")
+
+	sb.WriteFile(installed, "# My edit\n")
+	result := sb.RunCLI("update", "agents", "--all", "--skip-audit")
+	result.AssertSuccess(t)
+	result.AssertAnyOutputContains(t, "No updates; 1 tracked repo with uncommitted changes")
+	result = sb.RunCLI("update", "agents", "--all", "--force", "--dry-run", "--skip-audit")
+	result.AssertSuccess(t)
+	result.AssertAnyOutputContains(t, "would discard local changes")
+	result = sb.RunCLI("update", "agents", "--all", "--force", "--skip-audit")
+	result.AssertSuccess(t)
+	result.AssertAnyOutputContains(t, "Updated 2 agents")
+	if got := sb.ReadFile(installed); got != "# One\n" {
+		t.Errorf("--force kept the edit: %q", got)
+	}
+}
