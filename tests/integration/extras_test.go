@@ -436,8 +436,6 @@ extras:
 	}
 }
 
-// TestExtras_Collect_DryRun verifies that "extras collect --dry-run" reports what
-// would be collected without actually moving any files.
 // A file that could not be written was named in a warning, but the command went
 // on to say "No local files to collect" and exited 0.
 func TestExtras_Collect_FailedFileFailsTheCommand(t *testing.T) {
@@ -476,6 +474,8 @@ extras:
 	}
 }
 
+// TestExtras_Collect_DryRun verifies that "extras collect --dry-run" reports what
+// would be collected without actually moving any files.
 func TestExtras_Collect_DryRun(t *testing.T) {
 	sb := testutil.NewSandbox(t)
 	defer sb.Cleanup()
